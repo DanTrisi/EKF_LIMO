@@ -16,6 +16,9 @@ find_package(catkin REQUIRED COMPONENTS
   tf2_ros
 )
 
+find_package(Eigen3 REQUIRED)            # both nodes
+find_package(libpointmatcher REQUIRED)   # only icp_node
+
 ## System dependencies are found with CMake's conventions
 # find_package(Boost REQUIRED COMPONENTS system)
 
@@ -119,8 +122,9 @@ catkin_package(
 ## Specify additional locations of header files
 ## Your package locations should be listed before other locations
 include_directories(
-# include
+  include
   ${catkin_INCLUDE_DIRS}
+  ${EIGEN3_INCLUDE_DIR}
 )
 
 ## Declare a C++ library
@@ -207,3 +211,17 @@ include_directories(
 
 ## Add folders to be run by python nosetests
 # catkin_add_nosetests(test)
+
+## ICP node: LaserScan -> /icp_odom
+add_executable(icp_node src/icp_node.cpp)
+target_include_directories(icp_node PRIVATE ${libpointmatcher_INCLUDE_DIRS})
+target_link_libraries(icp_node
+  ${catkin_LIBRARIES}
+  ${libpointmatcher_LIBRARIES}
+)
+
+## EKF node: /odom (prediction) + /icp_odom (update) -> /ekf_odom
+add_executable(ekf_node src/ekf_node.cpp)
+target_link_libraries(ekf_node
+  ${catkin_LIBRARIES}
+)
