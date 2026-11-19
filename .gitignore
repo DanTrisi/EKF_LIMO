@@ -1,0 +1,32 @@
+# --- catkin build output ---
+build/
+devel/
+install/
+logs/
+.catkin_tools/
+.catkin_workspace
+CMakeLists.txt.user
+
+# --- third-party packages cloned into src (they have their own git repo) ---
+src/limo_ros/
+
+# --- C/C++ ---
+*.o
+*.so
+*.a
+compile_commands.json
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+
+# --- ROS ---
+*.bag
+*.bag.active
+
+# --- editors / OS ---
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
