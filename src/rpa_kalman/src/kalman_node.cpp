@@ -1,17 +1,11 @@
 #include <ros/ros.h>
 #include <nav_msgs/Odometry.h>
 #include <sensor_msgs/LaserScan.h>
+#include <geometry_msgs/PoseStamped.h>
 #include <pointmatcher/PointMatcher.h>
 #include <Eigen/Dense>
 #include <cmath>
 #include "rpa_kalman/ekf.h"
-
-// Standard deviations for covariance matrices: 
-#define SIGMA_V 0.05
-#define SIGMA_W 0.05
-#define SIGMA_DX 0.02
-#define SIGMA_DY 0.02
-#define SIGMA_DPHI 0.01
 
 
 // libpointmatcher typedef
@@ -22,19 +16,33 @@ EKF ekf;
 PM::ICP icp;
 DP previous_PC;
 bool has_previous_PC = false;
+bool verbose_ekf = false; 
 ros::Time last_odom_time;
 
 Eigen::Matrix2d M;   // odometry noise (v, omega)
 Eigen::Matrix3d Q;   // ICP noise (dx, dy, dphi)
+
+// this ros publisher must be global since it is called in the callbacks
+ros::Publisher ekf_pub;   // EKF pose, to draw the trajectory in RViz
 
 // PREDICTION CALLBACK
 void odomCallback(const nav_msgs::Odometry::ConstPtr& msg){
     const double v = msg->twist.twist.linear.x;
     const double omega = msg->twist.twist.angular.z;
 
-    // first message: start the filter in (0, 0, 0)
+    // time went back (the bag restarted in loop): start again
+    if (ekf.initialized() && msg->header.stamp < last_odom_time) {
+        ekf = EKF();
+        has_previous_PC = false;
+    }
+
+    // first message: start the filter at the odometry pose,
+    // so the EKF, odometry and GMapping trajectories start from the same point
     if (!ekf.initialized()) {
-        ekf.init(Eigen::Vector3d::Zero(), 0.0001 * Eigen::Matrix3d::Identity());
+        const geometry_msgs::Quaternion q = msg->pose.pose.orientation;
+        const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+        ekf.init(Eigen::Vector3d(msg->pose.pose.position.x, msg->pose.pose.position.y, yaw),
+                 0.0001 * Eigen::Matrix3d::Identity());
         last_odom_time = msg->header.stamp;
         return;
     }
@@ -125,25 +133,50 @@ void laserScanCallback(const sensor_msgs::LaserScan::ConstPtr& msg){
 
     ekf.update(z, Q);
 
-    ROS_INFO("ICP: dx=%.3f dy=%.3f dth=%.3f | EKF: x=%.3f y=%.3f phi=%.3f",
-             dx, dy, dth, ekf.mu()(0), ekf.mu()(1), ekf.mu()(2));
+    // publish the message
+    if(verbose_ekf){
+        ROS_INFO("ICP: dx=%.3f dy=%.3f dth=%.3f | EKF: x=%.3f y=%.3f phi=%.3f",
+                dx, dy, dth, ekf.mu()(0), ekf.mu()(1), ekf.mu()(2));
+    }
+    // after the update publish the pose
+    // publish the EKF pose (frame "map": all the trajectories start from the same point)
+    geometry_msgs::PoseStamped pose;
+    pose.header.stamp = msg->header.stamp;
+    pose.header.frame_id = "map";
+    pose.pose.position.x = ekf.mu()(0);
+    pose.pose.position.y = ekf.mu()(1);
+    pose.pose.orientation.z = std::sin(ekf.mu()(2) / 2.0);
+    pose.pose.orientation.w = std::cos(ekf.mu()(2) / 2.0);
+    ekf_pub.publish(pose);
 }
 
 int main(int argc, char** argv){
     ros::init(argc, argv, "kalman_node");
     ros::NodeHandle nh;
 
+    //private node handle for the parameters
+    ros::NodeHandle pnh("~");
+
+    double sigma_v, sigma_w, sigma_dx, sigma_dy, sigma_dphi;
+    pnh.param("sigma_v", sigma_v, 0.05);
+    pnh.param("sigma_w", sigma_w, 0.05);
+    pnh.param("sigma_dx", sigma_dx, 0.01);
+    pnh.param("sigma_dy", sigma_dy, 0.01);
+    pnh.param("sigma_dphi", sigma_dphi, 0.005);
+    pnh.param("verbose_ekf", verbose_ekf, false);
+
     // Noise matrices (to be tuned)
-    M << SIGMA_V*SIGMA_V, 0,
-         0, SIGMA_W*SIGMA_W;            // std of v [m/s] and omega [rad/s]
-    Q << SIGMA_DX*SIGMA_DX, 0, 0,
-         0, SIGMA_DY*SIGMA_DY, 0,
-         0, 0, SIGMA_DPHI*SIGMA_DPHI;         // std of dx, dy [m] and dphi [rad]
+    M << sigma_v*sigma_v, 0,
+         0, sigma_w*sigma_w;            // std of v [m/s] and omega [rad/s]
+    Q << sigma_dx*sigma_dx, 0, 0,
+         0, sigma_dy*sigma_dy, 0,
+         0, 0, sigma_dphi*sigma_dphi;         // std of dx, dy [m] and dphi [rad]
 
     icp.setDefault();
 
     ros::Subscriber odom_sub = nh.subscribe("/odom", 50, odomCallback);
     ros::Subscriber scan_sub = nh.subscribe("/limo/scan", 1, laserScanCallback);
+    ekf_pub = nh.advertise<geometry_msgs::PoseStamped>("/ekf_pose", 10);
 
     ros::spin();
     return 0;
