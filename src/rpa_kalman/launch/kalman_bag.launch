@@ -1,0 +1,46 @@
+<launch>
+  <!-- EKF on a recorded bag, compared in RViz with odometry and GMapping.
+       Usage: roslaunch rpa_kalman kalman_bag.launch [bag:=/path/to.bag] -->
+  <arg name="bag" default="$(find rpa_kalman)/bags/TestBag.bag"/>
+
+  <!-- all nodes use the bag time (published on /clock by rosbag play) -->
+  <param name="use_sim_time" value="true"/>
+
+  <!-- our EKF: in the bag the laser is on /scan -->
+  <node pkg="rpa_kalman" type="kalman_node" name="kalman_node" output="screen">
+    <remap from="/limo/scan" to="/scan"/>
+    <param name="sigma_v" value="0.2"/>
+	  <param name="sigma_w" value="0.35"/>
+    <param name="sigma_dx" value="0.01"/>
+	  <param name="sigma_dy" value="0.01"/>
+    <param name="sigma_dphi" value="0.005"/>
+    <param name="verbose_ekf" value="false"/>
+  </node>
+
+  <!-- trajectories for RViz + tf odom->base_link (missing in the bag, needed by GMapping) -->
+  <node pkg="rpa_kalman" type="trajectories.py" name="trajectories" output="screen">
+    <param name="publish_odom_tf" value="true"/>
+  </node>
+
+  <!-- GMapping: reference trajectory (tf map->odom) -->
+  <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping" output="log">
+    <param name="base_frame" value="base_link"/>
+    <param name="odom_frame" value="odom"/>
+    <param name="map_frame"  value="map"/>
+    <param name="map_update_interval" value="1.0"/>
+    <param name="maxUrange" value="8.0"/>
+    <param name="maxRange"  value="12.0"/>
+    <param name="particles" value="30"/>
+    <param name="linearUpdate"  value="0.05"/>
+    <param name="angularUpdate" value="0.1"/>
+    <param name="temporalUpdate" value="0.5"/>
+    <param name="delta" value="0.025"/>
+  </node>
+
+  <!-- replay the bag: start after 48 s (-s 48), in loop (-l), 3 s delay to let the nodes start -->
+  <node pkg="rosbag" type="play" name="player" output="screen"
+        args="--clock -q -d 3 -s 48 -l $(arg bag)"/>
+
+  <!-- RViz: odometry (orange), GMapping (blue), EKF (green) -->
+  <node pkg="rviz" type="rviz" name="rviz" args="-d $(find rpa_kalman)/rviz/kalman.rviz"/>
+</launch>

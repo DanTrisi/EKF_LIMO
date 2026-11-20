@@ -71,6 +71,10 @@
 
 
   <!-- The export tag contains other, unspecified, tags -->
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>gmapping</exec_depend>
+  <exec_depend>rosbag</exec_depend>
+  <exec_depend>rviz</exec_depend>
   <export>
     <!-- Other tools can request additional information be placed here -->
 
