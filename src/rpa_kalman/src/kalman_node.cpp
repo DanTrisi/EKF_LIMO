@@ -6,6 +6,14 @@
 #include <cmath>
 #include "rpa_kalman/ekf.h"
 
+// Standard deviations for covariance matrices: 
+#define SIGMA_V 0.05
+#define SIGMA_W 0.05
+#define SIGMA_DX 0.02
+#define SIGMA_DY 0.02
+#define SIGMA_DPHI 0.01
+
+
 // libpointmatcher typedef
 typedef PointMatcher<float> PM;
 typedef PM::DataPoints DP;
@@ -19,7 +27,7 @@ ros::Time last_odom_time;
 Eigen::Matrix2d M;   // odometry noise (v, omega)
 Eigen::Matrix3d Q;   // ICP noise (dx, dy, dphi)
 
-// PREDICTION: odometry -> v, omega
+// PREDICTION CALLBACK
 void odomCallback(const nav_msgs::Odometry::ConstPtr& msg){
     const double v = msg->twist.twist.linear.x;
     const double omega = msg->twist.twist.angular.z;
@@ -38,16 +46,15 @@ void odomCallback(const nav_msgs::Odometry::ConstPtr& msg){
     ekf.predict(v, omega, dt, M);
 }
 
-// UPDATE: laser scan -> ICP with the previous scan -> (dx, dy, dphi)
+// UPDATE CALLBACK
 void laserScanCallback(const sensor_msgs::LaserScan::ConstPtr& msg){
+    //avoid update before prediction at initialization
     if (!ekf.initialized()) return;
 
     // Convert the ranges (polar) into 2D points (x, y, 1) in the laser frame
     const size_t n_rays = msg->ranges.size();
-
     Eigen::MatrixXf features(3, n_rays);
     size_t count = 0; // number of valid points
-
     for (size_t i = 0; i < n_rays; ++i) {
         const float r = msg->ranges[i];
         if (!std::isfinite(r) || r < msg->range_min || r > msg->range_max)
@@ -58,9 +65,8 @@ void laserScanCallback(const sensor_msgs::LaserScan::ConstPtr& msg){
         features(2, count) = 1.0f;
         ++count;
     }
-
     features.conservativeResize(Eigen::NoChange, count);
-
+    
     /*
     if (count < 20) {   // almost empty scan: skip it
         has_previous_PC = false;
@@ -68,7 +74,8 @@ void laserScanCallback(const sensor_msgs::LaserScan::ConstPtr& msg){
         return;
     }
     */
-   
+
+    //Creating the Data Point object
     DP::Labels labels;
     labels.push_back(DP::Label("x", 1));
     labels.push_back(DP::Label("y", 1));
@@ -127,11 +134,11 @@ int main(int argc, char** argv){
     ros::NodeHandle nh;
 
     // Noise matrices (to be tuned)
-    M << 0.05 * 0.05, 0,
-         0, 0.05 * 0.05;            // std of v [m/s] and omega [rad/s]
-    Q << 0.02 * 0.02, 0, 0,
-         0, 0.02 * 0.02, 0,
-         0, 0, 0.01 * 0.01;         // std of dx, dy [m] and dphi [rad]
+    M << SIGMA_V*SIGMA_V, 0,
+         0, SIGMA_W*SIGMA_W;            // std of v [m/s] and omega [rad/s]
+    Q << SIGMA_DX*SIGMA_DX, 0, 0,
+         0, SIGMA_DY*SIGMA_DY, 0,
+         0, 0, SIGMA_DPHI*SIGMA_DPHI;         // std of dx, dy [m] and dphi [rad]
 
     icp.setDefault();
 
