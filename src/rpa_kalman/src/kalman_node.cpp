@@ -1,9 +1,11 @@
 #include <ros/ros.h>
+#include <geometry_msgs/PoseWithCovarianceStamped.h>
 #include <nav_msgs/Odometry.h>
 #include <sensor_msgs/LaserScan.h>
 #include <geometry_msgs/PoseStamped.h>
 #include <pointmatcher/PointMatcher.h>
 #include <Eigen/Dense>
+#include <tf/transform_broadcaster.h>
 #include <cmath>
 #include "rpa_kalman/ekf.h"
 
@@ -24,6 +26,7 @@ Eigen::Matrix3d Q;   // ICP noise (dx, dy, dphi)
 
 // this ros publisher must be global since it is called in the callbacks
 ros::Publisher ekf_pub;   // EKF pose, to draw the trajectory in RViz
+std::unique_ptr<tf::TransformBroadcaster> br;
 
 // PREDICTION CALLBACK
 void odomCallback(const nav_msgs::Odometry::ConstPtr& msg){
@@ -68,7 +71,7 @@ void laserScanCallback(const sensor_msgs::LaserScan::ConstPtr& msg){
         if (!std::isfinite(r) || r < msg->range_min || r > msg->range_max)
             continue;
         const float angle = msg->angle_min + i * msg->angle_increment;
-        features(0, count) = r * std::cos(angle);
+        features(0, count) = r * std::cos(angle) + 0.105; ///WARNING THIS IS HARDCODED!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
         features(1, count) = r * std::sin(angle);
         features(2, count) = 1.0f;
         ++count;
@@ -140,13 +143,30 @@ void laserScanCallback(const sensor_msgs::LaserScan::ConstPtr& msg){
     }
     // after the update publish the pose
     // publish the EKF pose (frame "map": all the trajectories start from the same point)
-    geometry_msgs::PoseStamped pose;
+    geometry_msgs::PoseWithCovarianceStamped pose;
     pose.header.stamp = msg->header.stamp;
-    pose.header.frame_id = "map";
-    pose.pose.position.x = ekf.mu()(0);
-    pose.pose.position.y = ekf.mu()(1);
-    pose.pose.orientation.z = std::sin(ekf.mu()(2) / 2.0);
-    pose.pose.orientation.w = std::cos(ekf.mu()(2) / 2.0);
+    pose.header.frame_id = "odom";
+    pose.pose.pose.position.x = ekf.mu()(0);
+    pose.pose.pose.position.y = ekf.mu()(1);
+    pose.pose.pose.position.z = 0;
+    pose.pose.pose.orientation.z = std::sin(ekf.mu()(2) / 2.0);
+    pose.pose.pose.orientation.w = std::cos(ekf.mu()(2) / 2.0);
+
+
+    tf::Transform transform;
+    transform.setOrigin(tf::Vector3(pose.pose.pose.position.x, pose.pose.pose.position.y, 0.0) );
+    tf::Quaternion q;
+    q.setRPY(0, 0, ekf.mu()(2));
+    transform.setRotation(q);
+    br->sendTransform(tf::StampedTransform(transform, ros::Time::now(), "odom", "base_link"));
+
+
+    auto sigma = ekf.Sigma();
+
+    //pose.pose.covariance
+
+    
+
     ekf_pub.publish(pose);
 }
 
@@ -156,6 +176,7 @@ int main(int argc, char** argv){
 
     //private node handle for the parameters
     ros::NodeHandle pnh("~");
+    br = std::make_unique<tf::TransformBroadcaster>();
 
     double sigma_v, sigma_w, sigma_dx, sigma_dy, sigma_dphi;
     pnh.param("sigma_v", sigma_v, 0.05);
@@ -168,6 +189,7 @@ int main(int argc, char** argv){
     // Noise matrices (to be tuned)
     M << sigma_v*sigma_v, 0,
          0, sigma_w*sigma_w;            // std of v [m/s] and omega [rad/s]
+         
     Q << sigma_dx*sigma_dx, 0, 0,
          0, sigma_dy*sigma_dy, 0,
          0, 0, sigma_dphi*sigma_dphi;         // std of dx, dy [m] and dphi [rad]
@@ -175,8 +197,8 @@ int main(int argc, char** argv){
     icp.setDefault();
 
     ros::Subscriber odom_sub = nh.subscribe("/odom", 50, odomCallback);
-    ros::Subscriber scan_sub = nh.subscribe("/limo/scan", 1, laserScanCallback);
-    ekf_pub = nh.advertise<geometry_msgs::PoseStamped>("/ekf_pose", 10);
+    ros::Subscriber scan_sub = nh.subscribe("/scan", 1, laserScanCallback);
+    ekf_pub = nh.advertise<geometry_msgs::PoseWithCovarianceStamped>("/ekf_pose", 10);
 
     ros::spin();
     return 0;

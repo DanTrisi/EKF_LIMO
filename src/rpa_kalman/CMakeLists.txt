@@ -13,6 +13,7 @@ find_package(catkin REQUIRED COMPONENTS
   sensor_msgs
   tf2_eigen
   tf2_ros
+  tf
 )
 
 ## System libraries
